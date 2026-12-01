@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="R6 Poser">
+<meta name="theme-color" content="#14161c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>R6 Pose Studio – Roblox R6 pose reference for artists</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand">R6 Pose Studio</div>
+    <div class="seg" id="genderSeg" role="group" aria-label="Body type">
+      <button data-g="male" class="on">Male</button><button data-g="female">Female</button>
+    </div>
+    <div class="grow"></div>
+    <button id="undo" aria-label="Undo">Undo</button>
+    <button id="redo" aria-label="Redo">Redo</button>
+    <button id="menuBtn" class="primary">Poses</button>
+    <button id="exportBtn" class="primary">Export PNG</button>
+  </header>
+
+  <main id="stage"><canvas id="c"></canvas>
+    <div id="viewBtns">
+      <button data-v="front">Front</button><button data-v="back">Back</button>
+      <button data-v="left">Left</button><button data-v="right">Right</button>
+      <button data-v="three">3/4</button><button data-v="top">Top</button>
+    </div>
+    <div id="hint">Tap a body part, then drag the rings to rotate. One finger orbits, two fingers pan and zoom.</div>
+  </main>
+
+  <aside id="panel">
+    <section>
+      <h3>Joint</h3>
+      <div class="chips" id="joints"></div>
+      <div class="seg" id="modeSeg"><button data-m="rotate" class="on">Rotate</button><button data-m="translate">Move body</button></div>
+    </section>
+    <section id="sliders"></section>
+    <section class="row2">
+      <button id="mirror">Mirror pose</button>
+      <button id="resetJoint">Reset joint</button>
+      <button id="resetAll">Reset all</button>
+    </section>
+    <section>
+      <h3>Look</h3>
+      <label class="ctl">Colour of selected part <input type="color" id="partColor"></label>
+      <label class="ctl">Skin tone <span class="swatches" id="skins"></span></label>
+      <label class="ctl">Hair <input type="color" id="hairColor" value="#3b2a1d"></label>
+      <button id="allColor">Apply skin to all parts</button>
+    </section>
+    <section>
+      <h3>Camera and scene</h3>
+      <label class="ctl">Field of view <input type="range" id="fov" min="10" max="90" value="35"><output id="fovO">35</output></label>
+      <label class="ctl">Background
+        <select id="bg"><option value="#e9ebef">Light grey</option><option value="#ffffff">White</option><option value="#1b1e25">Dark</option><option value="#00b140">Green screen</option><option value="transparent">Transparent</option></select></label>
+      <div class="tog">
+        <label><input type="checkbox" id="tGrid" checked> Floor grid</label>
+        <label><input type="checkbox" id="tOutline" checked> Outlines</label>
+        <label><input type="checkbox" id="tShadow" checked> Shadow</label>
+        <label><input type="checkbox" id="tFace" checked> Face</label>
+        <label><input type="checkbox" id="tHair" checked> Hair</label>
+      </div>
+    </section>
+  </aside>
+</div>
+
+<div id="sheet" hidden>
+  <div class="card">
+    <div class="cardhead"><h2>Poses</h2><button id="sheetClose">Done</button></div>
+    <div id="presets" class="grid"></div>
+    <h3>My poses</h3>
+    <div class="row2"><button id="savePose" class="primary">Save current pose</button><button id="fileSave">Download JSON</button><button id="fileLoad">Load JSON</button></div>
+    <div id="saved" class="grid"></div>
+    <input type="file" id="fileIn" accept=".json,application/json" hidden>
+  </div>
+</div>
+<div id="toast" role="status"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
