@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from '../vendor/BufferGeometryUtils.js';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { TransformControls } from '../vendor/TransformControls.js';
 
@@ -39,6 +40,7 @@ const POSES = {
 };
 const ROT_ORDER = 'ZYX'; // matches CFrame.Angles composition
 
+const $ = id => document.getElementById(id);
 /* ---------- renderer / scene ---------- */
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('c');
@@ -71,18 +73,68 @@ grid.material.transparent = true; grid.material.opacity = 0.45; scene.add(grid);
 /* ---------- build the rig ---------- */
 const state = {
   gender: 'male', selected: 'root',
-  colors: { ...DEF_COLORS }, hair: '#3b2a1d',
+  colors: { ...DEF_COLORS },
 };
 const pivots = {};         // key -> Group (the Motor6D)
 const meshes = {};         // key -> Mesh
-const hairMat = new THREE.MeshStandardMaterial({ color: state.hair, roughness: 0.7 });
-const outlineMat = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.55 });
 const outlines = [];
 
 function mat(color) { return new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0 }); }
-function addOutline(mesh) {
-  const l = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 30), outlineMat);
-  mesh.add(l); outlines.push(l);
+function hull(geo) {
+  const g = geo.clone(); const pos = g.attributes.position, n = g.attributes.normal;
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) + n.getX(i) * 0.035, pos.getY(i) + n.getY(i) * 0.035, pos.getZ(i) + n.getZ(i) * 0.035);
+  return g;
+}
+const hullMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
+function setOutline(mesh) {
+  if (mesh.userData.hull) { mesh.remove(mesh.userData.hull); mesh.userData.hull.geometry.dispose(); }
+  const h = new THREE.Mesh(hull(mesh.geometry), hullMat); h.raycast = () => { };
+  h.visible = $('tOutline') ? $('tOutline').checked : true;
+  mesh.add(h); mesh.userData.hull = h; if (!outlines.includes(mesh)) outlines.push(mesh);
+}
+function bodyGeometry(o) {
+  let g = new THREE.BoxGeometry(o.w, o.h, o.d, 14, 28, 14);
+  g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g, 1e-4);
+  const p = g.attributes.position, r = o.r, ix = o.w / 2 - r, iy = o.h / 2 - r, iz = o.d / 2 - r;
+  const v = new THREE.Vector3(), c = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    c.set(THREE.MathUtils.clamp(v.x, -ix, ix), THREE.MathUtils.clamp(v.y, -iy, iy), THREE.MathUtils.clamp(v.z, -iz, iz));
+    v.sub(c); const l = v.length(); if (l > 1e-6) v.multiplyScalar(r / l); v.add(c);
+    const t = (v.y + o.h / 2) / o.h; const [sx, sz] = o.prof(t, v.y);
+    v.x *= sx; v.z *= sz;
+    if (o.bulge) v.z += o.bulge(v.x, v.y, v.z);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals(); return g;
+}
+const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerp3 = (pts, t) => { for (let i = 1; i < pts.length; i++) if (t <= pts[i][0]) { const [t0, a0, b0] = pts[i - 1], [t1, a1, b1] = pts[i]; const k = sm(0, 1, (t - t0) / (t1 - t0)); return [a0 + (a1 - a0) * k, b0 + (b1 - b0) * k]; } const l = pts[pts.length - 1]; return [l[1], l[2]]; };
+// Roblox-style smooth R6 limbs. Block sizes and joint pivots are unchanged; only the surface is rounded/shaped.
+const BODY = {
+  male: {
+    root: { w: 2, h: 2, d: 1, r: 0.2, prof: t => lerp3([[0, 0.97, 0.97], [0.3, 1, 1], [1, 1, 1]], t) },
+    arm:  { w: 1, h: 2, d: 1, r: 0.26, prof: t => lerp3([[0, 0.9, 0.9], [1, 1, 1]], t) },
+    leg:  { w: 1, h: 2, d: 1, r: 0.24, prof: t => lerp3([[0, 0.9, 0.9], [1, 1, 1]], t) },
+  },
+  female: {
+    root: { w: 2, h: 2, d: 1, r: 0.24,
+      prof: t => lerp3([[0, 0.98, 0.9], [0.18, 1, 1], [0.48, 0.8, 0.84], [0.72, 0.96, 0.96], [1, 1, 0.92]], t),
+      bulge: (x, y, z) => { const ax = Math.abs(x); const lobe = Math.exp(-Math.pow((ax - 0.45) / 0.3, 2)) * Math.exp(-Math.pow((y - 0.4) / 0.28, 2)); const hip = Math.exp(-Math.pow((y + 0.65) / 0.35, 2)); return z < 0 ? -0.13 * lobe : 0.05 * hip + 0.03 * lobe; } },
+    arm:  { w: 1, h: 2, d: 1, r: 0.28, prof: t => lerp3([[0, 0.72, 0.72], [0.35, 0.8, 0.8], [1, 0.88, 0.88]], t), inset: 0.07 },
+    leg:  { w: 1, h: 2, d: 1, r: 0.26, prof: t => lerp3([[0, 0.76, 0.76], [0.4, 0.85, 0.85], [0.85, 1, 1], [1, 1, 0.96]], t) },
+  },
+};
+function buildBody(g) {
+  const B = BODY[g];
+  const set = (k, o, inset = 0) => {
+    const m = meshes[k]; m.geometry.dispose(); m.geometry = bodyGeometry(o); setOutline(m);
+    const c = JOINTS[k].center || [0, 0, 0]; m.position.set(c[0] - Math.sign(c[0]) * inset, c[1], c[2]);
+  };
+  set('root', B.root); set('rs', B.arm, B.arm.inset || 0); set('ls', B.arm, B.arm.inset || 0);
+  set('rh', B.leg); set('lh', B.leg);
+  meshes.root.position.set(0, 0, 0);
+  Object.entries(faces).forEach(([k, m]) => m.visible = k === g && ($('tFace')?.checked ?? true));
 }
 
 const rigRoot = new THREE.Group(); scene.add(rigRoot);
@@ -90,7 +142,7 @@ pivots.root = new THREE.Group(); pivots.root.rotation.order = ROT_ORDER; rigRoot
 pivots.root.position.set(0, 3, 0);
 
 meshes.root = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 1), mat(state.colors.torso));
-meshes.root.userData.joint = 'root'; meshes.root.castShadow = true; addOutline(meshes.root);
+meshes.root.userData.joint = 'root'; meshes.root.castShadow = true; 
 pivots.root.add(meshes.root);
 
 for (const k of ['neck', 'rs', 'ls', 'rh', 'lh']) {
@@ -99,16 +151,16 @@ for (const k of ['neck', 'rs', 'ls', 'rh', 'lh']) {
   pivots.root.add(p); pivots[k] = p;
   if (k !== 'neck') {
     const m = new THREE.Mesh(new THREE.BoxGeometry(...j.size), mat(state.colors[k]));
-    m.position.set(...j.center); m.userData.joint = k; m.castShadow = true; addOutline(m);
+    m.position.set(...j.center); m.userData.joint = k; m.castShadow = true;
     p.add(m); meshes[k] = m;
   }
 }
 // Head: pivot at neck, head part centre 0.5 above it. Lathe approximates Roblox Head mesh.
 const headG = new THREE.Group(); headG.position.set(0, 0.5, 0); pivots.neck.add(headG);
-const prof = [[0, -0.5], [0.5, -0.5], [0.58, -0.45], [0.6, -0.38], [0.6, 0.58], [0.58, 0.65], [0.5, 0.7], [0, 0.7]]
+const prof = [[0, -0.5], [0.42, -0.5], [0.52, -0.47], [0.58, -0.4], [0.6, -0.3], [0.6, 0.5], [0.58, 0.6], [0.52, 0.67], [0.42, 0.7], [0, 0.7]]
   .map(([r, y]) => new THREE.Vector2(r, y));
 meshes.neck = new THREE.Mesh(new THREE.LatheGeometry(prof, 56), mat(state.colors.head));
-meshes.neck.userData.joint = 'neck'; meshes.neck.castShadow = true; headG.add(meshes.neck);
+meshes.neck.userData.joint = 'neck'; meshes.neck.castShadow = true; headG.add(meshes.neck); setOutline(meshes.neck);
 
 function faceTexture(female) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 512;
@@ -135,23 +187,6 @@ for (const g of ['male', 'female']) {
     new THREE.MeshStandardMaterial({ map: faceTexture(g === 'female'), transparent: true, roughness: 0.55, depthWrite: false, polygonOffsetFactor: -2, polygonOffset: true }));
   m.position.y = 0.2; m.userData.joint = 'neck'; headG.add(m); faces[g] = m;
 }
-// Hair accessories (head-attached). Body itself is identical for both types.
-function box(w, h, d, x, y, z, parent) { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), hairMat); m.position.set(x, y, z); m.castShadow = true; m.userData.joint = 'neck'; parent.add(m); return m; }
-function cap(parent) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(0.665, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), hairMat);
-  m.scale.y = 0.85; m.position.y = 0.4; m.castShadow = true; m.userData.joint = 'neck'; parent.add(m);
-  const back = new THREE.Mesh(new THREE.CylinderGeometry(0.665, 0.665, 0.5, 40, 1, true, 0, Math.PI * 1.0), hairMat); // rear coverage (+Z side)
-  back.material = hairMat.clone(); back.material.side = THREE.DoubleSide; back.material.color = hairMat.color;
-  back.rotation.y = 0; back.position.y = 0.15; back.userData.joint = 'neck'; parent.add(back);
-}
-const hairM = new THREE.Group(), hairF = new THREE.Group(); headG.add(hairM, hairF);
-cap(hairM); box(1.3, 0.22, 0.2, 0, 0.5, -0.52, hairM);
-cap(hairF); box(1.3, 0.22, 0.2, 0, 0.5, -0.52, hairF);
-box(0.22, 0.9, 0.22, -0.62, 0.0, -0.3, hairF); box(0.22, 0.9, 0.22, 0.62, 0.0, -0.3, hairF);   // face-framing locks
-box(1.3, 1.9, 0.38, 0, -0.35, 0.5, hairF);                                                        // long back hair
-box(0.3, 1.0, 0.3, 0, -1.3, 0.55, hairF);
-hairF.children.slice(-2).forEach(m => m.material = hairMat);
-
 /* ---------- selection helpers ---------- */
 const sel = { marker: new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd400, depthTest: false })) };
 sel.marker.renderOrder = 999; scene.add(sel.marker);
@@ -189,7 +224,6 @@ function mirrorPose(p) {
 }
 
 /* ---------- UI ---------- */
-const $ = id => document.getElementById(id);
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 1600); }
 
 const jointsEl = $('joints');
@@ -273,13 +307,11 @@ function setColor(part, c) { state.colors[part] = c; const k = part === 'torso' 
 $('partColor').oninput = e => { setColor(partKey(state.selected), e.target.value); };
 $('partColor').onchange = autosave;
 $('allColor').onclick = () => { const c = state.colors[partKey(state.selected)]; ['head', 'torso', 'rs', 'ls', 'rh', 'lh'].forEach(k => setColor(k, c)); autosave(); };
-$('hairColor').oninput = e => { state.hair = e.target.value; hairMat.color.set(state.hair); }; $('hairColor').onchange = autosave;
 
 function setGender(g) {
-  state.gender = g; hairM.visible = g === 'male'; hairF.visible = g === 'female';
+  state.gender = g; buildBody(g);
   Object.entries(faces).forEach(([k, m]) => m.visible = k === g && $('tFace').checked);
   [...$('genderSeg').children].forEach(b => b.classList.toggle('on', b.dataset.g === g));
-  hairM.visible = hairM.visible && $('tHair').checked; hairF.visible = hairF.visible && $('tHair').checked;
   autosave();
 }
 $('genderSeg').onclick = e => e.target.dataset.g && setGender(e.target.dataset.g);
@@ -289,10 +321,9 @@ $('fov').oninput = e => { camera.fov = +e.target.value; camera.updateProjectionM
 function setBg(v) { if (v === 'transparent') { scene.background = null; stage.style.background = 'repeating-conic-gradient(#cfd2d8 0 25%,#eceef2 0 50%) 0 0/24px 24px'; } else { scene.background = new THREE.Color(v); stage.style.background = v; } }
 $('bg').onchange = e => setBg(e.target.value);
 $('tGrid').onchange = e => grid.visible = e.target.checked;
-$('tOutline').onchange = e => outlines.forEach(l => l.visible = e.target.checked);
+$('tOutline').onchange = e => outlines.forEach(m => m.userData.hull.visible = e.target.checked);
 $('tShadow').onchange = e => floor.visible = e.target.checked;
 $('tFace').onchange = () => setGender(state.gender);
-$('tHair').onchange = () => setGender(state.gender);
 
 // camera views
 const VIEWS = { front: [0, 0.15, -1], back: [0, 0.15, 1], left: [-1, 0.15, 0], right: [1, 0.15, 0], three: [-0.7, 0.25, -0.75], top: [0, 1, -0.001] };
@@ -327,7 +358,7 @@ addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'z'
 ['gesturestart', 'dblclick'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
 
 /* ---------- persistence ---------- */
-function autosave() { try { localStorage.setItem('r6.auto', JSON.stringify({ g: state.gender, c: state.colors, h: state.hair, p: getPose() })); } catch { } }
+function autosave() { try { localStorage.setItem('r6.auto', JSON.stringify({ g: state.gender, c: state.colors, p: getPose() })); } catch { } }
 
 /* ---------- loop ---------- */
 function resize() { const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
@@ -337,7 +368,7 @@ renderer.setAnimationLoop(() => { orbit.update(); renderer.render(scene, camera)
 /* ---------- init ---------- */
 camera.position.set(-4, 5.5, -15);
 let saved = null; try { saved = JSON.parse(localStorage.getItem('r6.auto')); } catch { }
-if (saved) { Object.entries(saved.c || {}).forEach(([k, v]) => setColor(k, v)); if (saved.h) { state.hair = saved.h; hairMat.color.set(saved.h); $('hairColor').value = saved.h; } }
+if (saved) { Object.entries(saved.c || {}).forEach(([k, v]) => setColor(k, v)); }
 setBg($('bg').value); setGender(saved?.g || 'male');
 setPose(saved?.p || POSES.Idle);
 select('root'); resize(); commit();
