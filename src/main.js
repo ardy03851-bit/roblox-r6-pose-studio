@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeVertices } from '../vendor/BufferGeometryUtils.js';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import { TransformControls } from '../vendor/TransformControls.js';
 
@@ -84,7 +83,7 @@ const outlines = [];
 function mat(color) { return new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0 }); }
 function hull(geo) {
   const g = geo.clone(); const pos = g.attributes.position, n = g.attributes.normal;
-  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) + n.getX(i) * 0.035, pos.getY(i) + n.getY(i) * 0.035, pos.getZ(i) + n.getZ(i) * 0.035);
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) + n.getX(i) * 0.022, pos.getY(i) + n.getY(i) * 0.022, pos.getZ(i) + n.getZ(i) * 0.022);
   return g;
 }
 const hullMat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide });
@@ -94,37 +93,50 @@ function setOutline(mesh) {
   h.visible = $('tOutline') ? $('tOutline').checked : true;
   mesh.add(h); mesh.userData.hull = h; if (!outlines.includes(mesh)) outlines.push(mesh);
 }
+// Roblox R6 parts are flat-faced blocks with a small smooth bevel (about 0.06 stud), not rounded blobs.
+function axisCoords(size, r, nb, m) {
+  const inner = size / 2 - r, c = [];
+  for (let k = 0; k <= nb; k++) c.push(-(inner + r * (nb - k) / nb));
+  for (let i = 1; i < m; i++) c.push(-inner + (2 * inner * i) / m);
+  for (let k = 0; k <= nb; k++) c.push(inner + r * k / nb);
+  return c;
+}
 function bodyGeometry(o) {
-  let g = new THREE.BoxGeometry(o.w, o.h, o.d, 14, 28, 14);
-  g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g, 1e-4);
-  const p = g.attributes.position, r = o.r, ix = o.w / 2 - r, iy = o.h / 2 - r, iz = o.d / 2 - r;
-  const v = new THREE.Vector3(), c = new THREE.Vector3();
+  const nb = 3, mx = 1, my = o.my || 1, mz = 1, r = o.r;
+  const Nx = 2 * nb + mx, Ny = 2 * nb + my, Nz = 2 * nb + mz;
+  const g = new THREE.BoxGeometry(1, 1, 1, Nx, Ny, Nz);
+  const cx = axisCoords(o.w, r, nb, mx), cy = axisCoords(o.h, r, nb, my), cz = axisCoords(o.d, r, nb, mz);
+  const p = g.attributes.position, nrm = g.attributes.normal;
+  const ix = o.w / 2 - r, iy = o.h / 2 - r, iz = o.d / 2 - r;
+  const v = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  const clamp = THREE.MathUtils.clamp;
   for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i);
-    c.set(THREE.MathUtils.clamp(v.x, -ix, ix), THREE.MathUtils.clamp(v.y, -iy, iy), THREE.MathUtils.clamp(v.z, -iz, iz));
-    v.sub(c); const l = v.length(); if (l > 1e-6) v.multiplyScalar(r / l); v.add(c);
-    const t = (v.y + o.h / 2) / o.h; const [sx, sz] = o.prof(t, v.y);
-    v.x *= sx; v.z *= sz;
-    if (o.bulge) v.z += o.bulge(v.x, v.y, v.z);
-    p.setXYZ(i, v.x, v.y, v.z);
+    v.set(cx[Math.round((p.getX(i) + 0.5) * Nx)], cy[Math.round((p.getY(i) + 0.5) * Ny)], cz[Math.round((p.getZ(i) + 0.5) * Nz)]);
+    c.set(clamp(v.x, -ix, ix), clamp(v.y, -iy, iy), clamp(v.z, -iz, iz));
+    n.copy(v).sub(c).normalize(); v.copy(c).addScaledVector(n, r);
+    if (o.prof) {
+      const t = (v.y + o.h / 2) / o.h, e = 0.01, [sx, sz] = o.prof(t), [sx2, sz2] = o.prof(Math.min(1, t + e)), [sx1, sz1] = o.prof(Math.max(0, t - e));
+      const dx = (sx2 - sx1) / (2 * e * o.h) * v.x, dz = (sz2 - sz1) / (2 * e * o.h) * v.z;
+      v.x *= sx; v.z *= sz;
+      n.set(n.x / sx, n.y - n.x * dx / sx - n.z * dz / sz, n.z / sz).normalize();
+    }
+    p.setXYZ(i, v.x, v.y, v.z); nrm.setXYZ(i, n.x, n.y, n.z);
   }
-  g.computeVertexNormals(); return g;
+  return g;
 }
 const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const lerp3 = (pts, t) => { for (let i = 1; i < pts.length; i++) if (t <= pts[i][0]) { const [t0, a0, b0] = pts[i - 1], [t1, a1, b1] = pts[i]; const k = sm(0, 1, (t - t0) / (t1 - t0)); return [a0 + (a1 - a0) * k, b0 + (b1 - b0) * k]; } const l = pts[pts.length - 1]; return [l[1], l[2]]; };
-// Roblox-style smooth R6 limbs. Block sizes and joint pivots are unchanged; only the surface is rounded/shaped.
+// Male = stock R6. Female = Roblox "Woman" style variation: same block sizes and joints, slightly slimmer waist and limbs.
 const BODY = {
   male: {
-    root: { w: 2, h: 2, d: 1, r: 0.2, prof: t => lerp3([[0, 0.97, 0.97], [0.3, 1, 1], [1, 1, 1]], t) },
-    arm:  { w: 1, h: 2, d: 1, r: 0.26, prof: t => lerp3([[0, 0.9, 0.9], [1, 1, 1]], t) },
-    leg:  { w: 1, h: 2, d: 1, r: 0.24, prof: t => lerp3([[0, 0.9, 0.9], [1, 1, 1]], t) },
+    root: { w: 2, h: 2, d: 1, r: 0.06 },
+    arm:  { w: 1, h: 2, d: 1, r: 0.06 },
+    leg:  { w: 1, h: 2, d: 1, r: 0.06 },
   },
   female: {
-    root: { w: 2, h: 2, d: 1, r: 0.24,
-      prof: t => lerp3([[0, 0.98, 0.9], [0.18, 1, 1], [0.48, 0.8, 0.84], [0.72, 0.96, 0.96], [1, 1, 0.92]], t),
-      bulge: (x, y, z) => { const ax = Math.abs(x); const lobe = Math.exp(-Math.pow((ax - 0.45) / 0.3, 2)) * Math.exp(-Math.pow((y - 0.4) / 0.28, 2)); const hip = Math.exp(-Math.pow((y + 0.65) / 0.35, 2)); return z < 0 ? -0.13 * lobe : 0.05 * hip + 0.03 * lobe; } },
-    arm:  { w: 1, h: 2, d: 1, r: 0.28, prof: t => lerp3([[0, 0.72, 0.72], [0.35, 0.8, 0.8], [1, 0.88, 0.88]], t), inset: 0.07 },
-    leg:  { w: 1, h: 2, d: 1, r: 0.26, prof: t => lerp3([[0, 0.76, 0.76], [0.4, 0.85, 0.85], [0.85, 1, 1], [1, 1, 0.96]], t) },
+    root: { w: 2, h: 2, d: 1, r: 0.07, my: 24, prof: t => lerp3([[0, 0.97, 0.98], [0.2, 1, 1], [0.5, 0.9, 0.95], [0.78, 0.97, 1], [1, 1, 0.98]], t) },
+    arm:  { w: 1, h: 2, d: 1, r: 0.07, my: 8, prof: t => lerp3([[0, 0.86, 0.88], [1, 0.92, 0.92]], t), inset: 0.045 },
+    leg:  { w: 1, h: 2, d: 1, r: 0.07, my: 8, prof: t => lerp3([[0, 0.9, 0.92], [1, 0.98, 0.98]], t) },
   },
 };
 function buildBody(g) {
@@ -159,9 +171,11 @@ for (const k of ['neck', 'rs', 'ls', 'rh', 'lh']) {
 }
 // Head: pivot at neck, head part centre 0.5 above it. Lathe approximates Roblox Head mesh.
 const headG = new THREE.Group(); headG.position.set(0, 0.5, 0); pivots.neck.add(headG);
-const prof = [[0, -0.5], [0.42, -0.5], [0.52, -0.47], [0.58, -0.4], [0.6, -0.3], [0.6, 0.5], [0.58, 0.6], [0.52, 0.67], [0.42, 0.7], [0, 0.7]]
-  .map(([r, y]) => new THREE.Vector2(r, y));
-meshes.neck = new THREE.Mesh(new THREE.LatheGeometry(prof, 56), mat(state.colors.head));
+const prof = (() => { const R = 0.6, br = 0.22, H = 0.625, pts = [[0, -H]]; const n = 8;
+  for (let i = 0; i <= n; i++) { const a = -Math.PI / 2 + (Math.PI / 2) * i / n; pts.push([R - br + br * Math.cos(a), -H + br + br * Math.sin(a)]); }
+  for (let i = 0; i <= n; i++) { const a = (Math.PI / 2) * i / n; pts.push([R - br + br * Math.cos(a), H - br + br * Math.sin(a)]); }
+  pts.push([0, H]); return pts.map(([r, y]) => new THREE.Vector2(r, y)); })();
+meshes.neck = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), mat(state.colors.head));
 meshes.neck.userData.joint = 'neck'; meshes.neck.castShadow = true; headG.add(meshes.neck); setOutline(meshes.neck);
 
 function faceTexture(female) {
@@ -185,9 +199,9 @@ function faceTexture(female) {
 const faces = {};
 for (const g of ['male', 'female']) {
   const m = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.604, 0.604, 1.0, 48, 1, true, Math.PI - 0.8, 1.6),
+    new THREE.CylinderGeometry(0.603, 0.603, 0.8, 48, 1, true, Math.PI - 0.7, 1.4),
     new THREE.MeshStandardMaterial({ map: faceTexture(g === 'female'), transparent: true, roughness: 0.55, depthWrite: false, polygonOffsetFactor: -2, polygonOffset: true }));
-  m.position.y = 0.2; m.userData.joint = 'neck'; headG.add(m); faces[g] = m;
+  m.position.y = 0.06; m.userData.joint = 'neck'; headG.add(m); faces[g] = m;
 }
 /* ---------- selection helpers ---------- */
 const sel = { marker: new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffd400, depthTest: false })) };
