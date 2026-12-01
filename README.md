@@ -9,3 +9,6 @@ A touch-first web app for iPad that lets artists pose a Roblox R6 character (mal
 - Add to Home Screen on iPad for a full-screen app.
 
 Static site, no build step. Three.js is vendored in `vendor/`.
+
+## Build
+`npx esbuild src/main.js --bundle --minify --target=safari15 --format=iife --alias:three=./vendor/three.module.js --outfile=app.js`

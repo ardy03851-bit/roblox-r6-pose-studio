@@ -12,8 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <title>R6 Pose Studio – Roblox R6 pose reference for artists</title>
-<link rel="stylesheet" href="style.css">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <div id="app">
@@ -49,6 +48,7 @@
       <button id="mirror">Mirror pose</button>
       <button id="resetJoint">Reset joint</button>
       <button id="resetAll">Reset all</button>
+      <button id="snap">Snap to floor</button>
     </section>
     <section>
       <h3>Look</h3>
@@ -81,7 +81,10 @@
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
   </div>
 </div>
+<div id="boot">Loading 3D model…</div>
+<div id="err" hidden></div>
 <div id="toast" role="status"></div>
-<script type="module" src="js/main.js"></script>
+<script src="app.js?v=3" defer></script>
+<script>window.addEventListener("error",function(e){var b=document.getElementById("err");if(b){b.hidden=false;b.textContent="Error: "+(e.message||e)}});if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(function(){});</script>
 </body>
 </html>

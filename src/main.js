@@ -44,10 +44,12 @@ const $ = id => document.getElementById(id);
 /* ---------- renderer / scene ---------- */
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); }
+catch (e) { try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true }); } catch (e2) { document.getElementById('boot').textContent = 'WebGL is not available in this browser. On iPad, update iPadOS and turn off Lockdown Mode for this site.'; throw e2; } }
 renderer.setPixelRatio(Math.min(devicePixelRatio, 3));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 500);
 const orbit = new OrbitControls(camera, canvas);
@@ -59,7 +61,7 @@ orbit.target.set(0, 3.2, 0);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f9c, 1.35));
 const sun = new THREE.DirectionalLight(0xffffff, 2.0);
 sun.position.set(-8, 16, -10); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(1024, 1024);
 Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 1, far: 50 });
 sun.shadow.bias = -0.0005;
 scene.add(sun);
@@ -295,6 +297,11 @@ $('fileLoad').onclick = () => $('fileIn').click();
 $('fileIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()); setPose(j.pose || j); commit(); $('sheet').hidden = true; } catch { toast('Invalid file'); } e.target.value = ''; };
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 
+$('snap').onclick = () => {
+  scene.updateMatrixWorld(true); let min = Infinity; const v = new THREE.Vector3();
+  for (const k of KEYS) { const m = meshes[k], p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); if (v.y < min) min = v.y; } }
+  pivots.root.position.y -= min; refreshUI(); commit();
+};
 $('undo').onclick = undo; $('redo').onclick = redo;
 $('mirror').onclick = () => { setPose(mirrorPose(getPose())); commit(); };
 $('resetJoint').onclick = () => { const g = pivots[state.selected]; g.rotation.set(0, 0, 0); if (state.selected === 'root') g.position.set(0, 3, 0); refreshUI(); commit(); };
@@ -372,4 +379,5 @@ if (saved) { Object.entries(saved.c || {}).forEach(([k, v]) => setColor(k, v)); 
 setBg($('bg').value); setGender(saved?.g || 'male');
 setPose(saved?.p || POSES.Idle);
 select('root'); resize(); commit();
+$('boot').remove();
 window.__r6 = { select, setPose, getPose, POSES, camera, orbit, pivots, renderer, scene };
